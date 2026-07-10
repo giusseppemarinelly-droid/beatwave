@@ -49,4 +49,14 @@ export default defineConfig({
       },
     },
   },
+  preview: {
+    host: true,
+    port: 4173,
+    proxy: {
+      '/rest': {
+        target: process.env.NAVIDROME_URL ?? 'http://localhost:4533',
+        changeOrigin: true,
+      },
+    },
+  },
 })
