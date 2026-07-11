@@ -1,5 +1,5 @@
 import SparkMD5 from 'spark-md5'
-import type { Album, Artist, Playlist, SearchResult, Song } from './types'
+import type { Album, Artist, Genre, Playlist, SearchResult, Song } from './types'
 
 // Cliente de la Subsonic API (Navidrome).
 // Autenticación: token = md5(password + salt), salt aleatorio por sesión.
@@ -155,6 +155,32 @@ class SubsonicApi {
   async getRandomSongs(size = 50): Promise<Song[]> {
     const r = await this.request<{ randomSongs: { song?: Song[] } }>('getRandomSongs', { size })
     return r.randomSongs.song ?? []
+  }
+
+  /** Géneros de la biblioteca (para el mosaico de "Explorar categorías"). */
+  async getGenres(): Promise<Genre[]> {
+    const r = await this.request<{ genres: { genre?: Genre[] } }>('getGenres')
+    return r.genres.genre ?? []
+  }
+
+  /** Álbumes de un género concreto. */
+  async getAlbumsByGenre(genre: string, size = 100): Promise<Album[]> {
+    const r = await this.request<{ albumList2: { album?: Album[] } }>('getAlbumList2', {
+      type: 'byGenre',
+      genre,
+      size,
+    })
+    return r.albumList2.album ?? []
+  }
+
+  /** Letra de una canción (si el servidor la tiene). Devuelve '' si no hay. */
+  async getLyrics(artist: string, title: string): Promise<string> {
+    try {
+      const r = await this.request<{ lyrics?: { value?: string } }>('getLyrics', { artist, title })
+      return r.lyrics?.value?.trim() ?? ''
+    } catch {
+      return ''
+    }
   }
 
   async getPlaylists(): Promise<Playlist[]> {

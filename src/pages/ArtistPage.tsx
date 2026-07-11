@@ -34,20 +34,24 @@ export function ArtistPage() {
 
       {artist && (
         <>
-          <div className="detail-hero">
-            <Artwork coverArt={artist.coverArt} alt={artist.name} size={600} />
-            <h2>{artist.name}</h2>
-            <span className="meta">
+          <div className="detail">
+            <div className="detail-art">
+              <Artwork coverArt={artist.coverArt} alt={artist.name} size={600} />
+            </div>
+            <h2 className="detail-title">{artist.name}</h2>
+            <span className="detail-meta">
               {albums.length} {albums.length === 1 ? 'álbum' : 'álbumes'}
             </span>
           </div>
 
-          <h2 className="section-title">Álbumes</h2>
-          <div className="album-grid">
-            {albums.map((a) => (
-              <AlbumCard key={a.id} album={a} />
-            ))}
-          </div>
+          <section className="section" style={{ marginTop: 28 }}>
+            <div className="section-head"><h2 className="section-title">Álbumes</h2></div>
+            <div className="grid-albums">
+              {albums.map((a) => (
+                <AlbumCard key={a.id} album={a} />
+              ))}
+            </div>
+          </section>
         </>
       )}
     </>

@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { deleteSong, getDownloadedIds, saveSong } from '../lib/downloads'
+import { deleteSong, getDownloadedIds, primeBlobUrls, saveSong } from '../lib/downloads'
 import type { Song } from '../lib/types'
 
 interface DownloadsState {
@@ -28,6 +28,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void getDownloadedIds().then(setIds)
+    // Prepara las URLs locales para que el play sea síncrono (requisito iOS).
+    void primeBlobUrls()
   }, [])
 
   const download = useCallback(async (song: Song) => {

@@ -55,3 +55,9 @@ export interface SearchResult {
   album?: Album[]
   song?: Song[]
 }
+
+export interface Genre {
+  value: string
+  songCount: number
+  albumCount: number
+}

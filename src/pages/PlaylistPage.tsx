@@ -27,8 +27,8 @@ export function PlaylistPage() {
   const songs = playlist?.entry ?? []
 
   function playAll(shuffle = false) {
-    if (songs.length === 0) return
-    playQueue(shuffle ? [...songs].sort(() => Math.random() - 0.5) : songs)
+    if (songs.length === 0 || !playlist) return
+    playQueue(shuffle ? [...songs].sort(() => Math.random() - 0.5) : songs, 0, playlist.name)
   }
 
   return (
@@ -43,10 +43,12 @@ export function PlaylistPage() {
 
       {playlist && (
         <>
-          <div className="detail-hero">
-            <Artwork coverArt={playlist.coverArt} alt={playlist.name} size={600} />
-            <h2>{playlist.name}</h2>
-            <span className="meta">
+          <div className="detail">
+            <div className="detail-art">
+              <Artwork coverArt={playlist.coverArt} alt={playlist.name} size={600} />
+            </div>
+            <h2 className="detail-title">{playlist.name}</h2>
+            <span className="detail-meta">
               {playlist.songCount} canciones · {fmtDuration(playlist.duration)}
             </span>
           </div>
@@ -57,7 +59,7 @@ export function PlaylistPage() {
                 <IconPlay size={20} />
                 Reproducir
               </button>
-              <button className="btn-secondary" onClick={() => playAll(true)}>
+              <button className="btn-glass" onClick={() => playAll(true)}>
                 <IconShuffle size={20} />
                 Aleatorio
               </button>
@@ -73,7 +75,7 @@ export function PlaylistPage() {
 
           <div className="track-list">
             {songs.map((s, i) => (
-              <TrackRow key={`${s.id}-${i}`} song={s} onPress={() => playQueue(songs, i)} />
+              <TrackRow key={`${s.id}-${i}`} song={s} onPress={() => playQueue(songs, i, playlist.name)} />
             ))}
           </div>
         </>

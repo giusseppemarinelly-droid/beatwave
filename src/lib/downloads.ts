@@ -56,11 +56,61 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false
 }
 
+// --- Audio local servido vía Service Worker (Cache Storage) ---
+// iOS NO reproduce blob: URLs en la PWA instalada (llega a "playing" pero el
+// reloj nunca arranca de 0:00 — bug de WebKit). En cambio SÍ reproduce URLs
+// same-origin servidas por el SW con soporte de range requests. Por eso el
+// audio descargado se copia a Cache Storage y <audio> usa /offline-audio/:id.
+// IndexedDB sigue siendo la fuente de verdad (persistencia).
+const AUDIO_CACHE = 'beatwave-audio'
+const offlineIds = new Set<string>()
+
+function audioPath(id: string): string {
+  return `/offline-audio/${id}`
+}
+
+/** iOS se niega a reproducir audio sin un Content-Type de audio explícito. */
+function asAudioBlob(blob: Blob): Blob {
+  return blob.type.startsWith('audio/') ? blob : new Blob([blob], { type: 'audio/mpeg' })
+}
+
+function audioResponse(blob: Blob): Response {
+  return new Response(blob, {
+    headers: {
+      'Content-Type': blob.type || 'audio/mpeg',
+      'Content-Length': String(blob.size),
+    },
+  })
+}
+
+/** Copia las descargas de IndexedDB a Cache Storage. Llamar al iniciar la app. */
+export async function primeBlobUrls(): Promise<void> {
+  const db = await openDb()
+  const store = db.transaction(BLOBS, 'readonly').objectStore(BLOBS)
+  const keysReq = store.getAllKeys() as IDBRequest<IDBValidKey[]>
+  const blobsReq = store.getAll() as IDBRequest<Blob[]>
+  const [keys, blobs] = await Promise.all([reqDone(keysReq), reqDone(blobsReq)])
+  db.close()
+  const cache = await caches.open(AUDIO_CACHE)
+  for (let i = 0; i < keys.length; i++) {
+    const id = String(keys[i])
+    offlineIds.add(id)
+    if (!(await cache.match(audioPath(id)))) {
+      await cache.put(audioPath(id), audioResponse(asAudioBlob(blobs[i])))
+    }
+  }
+}
+
+/** URL local lista para <audio>, o null si la canción no está descargada. */
+export function localAudioUrl(id: string): string | null {
+  return offlineIds.has(id) ? audioPath(id) : null
+}
+
 /** Descarga el audio de una canción y lo guarda localmente. */
 export async function saveSong(song: Song): Promise<void> {
   const res = await fetch(api.streamUrl(song.id))
   if (!res.ok) throw new Error(`No se pudo descargar (${res.status})`)
-  const blob = await res.blob()
+  const blob = asAudioBlob(await res.blob())
   const db = await openDb()
   const tx = db.transaction([META, BLOBS], 'readwrite')
   const entry: DownloadEntry = { song, savedAt: Date.now(), size: blob.size }
@@ -68,6 +118,9 @@ export async function saveSong(song: Song): Promise<void> {
   tx.objectStore(BLOBS).put(blob, song.id)
   await txDone(tx)
   db.close()
+  const cache = await caches.open(AUDIO_CACHE)
+  await cache.put(audioPath(song.id), audioResponse(blob))
+  offlineIds.add(song.id)
 }
 
 export async function deleteSong(id: string): Promise<void> {
@@ -77,6 +130,9 @@ export async function deleteSong(id: string): Promise<void> {
   tx.objectStore(BLOBS).delete(id)
   await txDone(tx)
   db.close()
+  const cache = await caches.open(AUDIO_CACHE)
+  await cache.delete(audioPath(id))
+  offlineIds.delete(id)
 }
 
 /** Audio local de una canción, o null si no está descargada. */

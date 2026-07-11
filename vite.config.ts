@@ -16,8 +16,8 @@ export default defineConfig({
         lang: 'es',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#0b0b0f',
-        theme_color: '#0b0b0f',
+        background_color: '#000000',
+        theme_color: '#000000',
         icons: [
           { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
@@ -29,11 +29,32 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/rest\//],
         runtimeCaching: [
           {
+            // Subsets de Inter que el navegador realmente use.
+            urlPattern: /\.woff2$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'fonts',
+              expiration: { maxEntries: 12, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
+          {
             urlPattern: /\/rest\/getCoverArt/,
             handler: 'CacheFirst',
             options: {
               cacheName: 'cover-art',
               expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 90 },
+            },
+          },
+          {
+            // Audio descargado: se sirve desde Cache Storage vía SW.
+            // iOS NO reproduce blob: URLs en PWAs instaladas (el reloj no
+            // arranca), pero sí URLs same-origin servidas por el SW con
+            // soporte de range requests.
+            urlPattern: /\/offline-audio\//,
+            handler: 'CacheOnly',
+            options: {
+              cacheName: 'beatwave-audio',
+              rangeRequests: true,
             },
           },
         ],
@@ -52,6 +73,8 @@ export default defineConfig({
   preview: {
     host: true,
     port: 4173,
+    // Permite acceder vía Tailscale (https://beatwave.<tailnet>.ts.net)
+    allowedHosts: ['.ts.net'],
     proxy: {
       '/rest': {
         target: process.env.NAVIDROME_URL ?? 'http://localhost:4533',

@@ -9,11 +9,13 @@ import {
   type ReactNode,
 } from 'react'
 import { api } from '../lib/api'
-import { getBlob } from '../lib/downloads'
+import { localAudioUrl } from '../lib/downloads'
 import type { Song } from '../lib/types'
 
 // Motor del reproductor: un único <audio> global, cola de reproducción,
 // y Media Session para controles en lockscreen/audífonos.
+
+export type RepeatMode = 'off' | 'all' | 'one'
 
 interface PlayerState {
   queue: Song[]
@@ -22,16 +24,36 @@ interface PlayerState {
   playing: boolean
   currentTime: number
   duration: number
+  /** Etiqueta de origen ("Tu biblioteca", nombre de playlist/álbum…). */
+  source: string
+  shuffle: boolean
+  repeat: RepeatMode
+  volume: number
   /** Reemplaza la cola y reproduce desde `startIndex`. */
-  playQueue: (songs: Song[], startIndex?: number) => void
+  playQueue: (songs: Song[], startIndex?: number, source?: string) => void
   toggle: () => void
   next: () => void
   prev: () => void
   seek: (seconds: number) => void
   addToQueue: (song: Song) => void
+  toggleShuffle: () => void
+  cycleRepeat: () => void
+  setVolume: (v: number) => void
+  /** Salta a una posición concreta de la cola actual. */
+  jumpTo: (index: number) => void
 }
 
 const PlayerContext = createContext<PlayerState | null>(null)
+
+/** Índice siguiente respetando shuffle (evita repetir el actual si hay opciones). */
+function pickNextIndex(i: number, len: number, shuffle: boolean): number {
+  if (shuffle && len > 1) {
+    let r = i
+    while (r === i) r = Math.floor(Math.random() * len)
+    return r
+  }
+  return i + 1
+}
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null)
@@ -40,6 +62,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  const [source, setSource] = useState('')
+  const [shuffle, setShuffle] = useState(false)
+  const [repeat, setRepeat] = useState<RepeatMode>('off')
+  const [volume, setVolumeState] = useState(1)
 
   const current = index >= 0 && index < queue.length ? queue[index] : null
 
@@ -49,77 +75,131 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audioRef.current.preload = 'auto'
   }
 
+  const lastSongRef = useRef<Song | null>(null)
+  // Auto-rescate (iOS PWA): a veces tras perder red o volver del modo avión
+  // el audio queda clavado en 0:00 aunque el servidor responda. Si a los
+  // segundos de dar play no hay avance, se reintenta con un stream fresco.
+  const rescueRef = useRef<{ timer: number | null; tries: number }>({ timer: null, tries: 0 })
+
+  const clearRescue = useCallback((resetTries = false) => {
+    if (rescueRef.current.timer != null) {
+      clearTimeout(rescueRef.current.timer)
+      rescueRef.current.timer = null
+    }
+    if (resetTries) rescueRef.current.tries = 0
+  }, [])
+
+  const scheduleRescue = useCallback(() => {
+    clearRescue()
+    rescueRef.current.timer = window.setTimeout(() => {
+      const audio = audioRef.current
+      const song = lastSongRef.current
+      if (!audio || !song) return
+      const stuck = !audio.paused && audio.currentTime < 0.1
+      if (!stuck || rescueRef.current.tries >= 2) return
+      rescueRef.current.tries += 1
+      // Preferir la copia local; si no hay, streaming fresco
+      // (el parámetro extra evita cualquier caché/SW en mal estado).
+      audio.src = localAudioUrl(song.id) ?? `${api.streamUrl(song.id)}&nc=${Date.now()}`
+      audio.load()
+      void audio.play()
+      scheduleRescue()
+    }, 4000)
+  }, [clearRescue])
+
+  // Refs para que el manejador `ended` lea siempre el modo actual.
+  const repeatRef = useRef(repeat)
+  repeatRef.current = repeat
+
   // Eventos del elemento audio.
   useEffect(() => {
     const audio = audioRef.current
     if (!audio) return
-    const onTime = () => setCurrentTime(audio.currentTime)
+    const onTime = () => {
+      setCurrentTime(audio.currentTime)
+      // Ya avanza: el rescate pendiente no hace falta.
+      if (audio.currentTime > 0.5 && rescueRef.current.timer != null) clearRescue(true)
+    }
+    const onError = () => scheduleRescue()
     const onDuration = () => setDuration(audio.duration || 0)
     const onPlay = () => setPlaying(true)
     const onPause = () => setPlaying(false)
-    const onEnded = () => nextRef.current()
+    const onEnded = () => {
+      if (repeatRef.current === 'one') {
+        audio.currentTime = 0
+        void audio.play()
+        return
+      }
+      nextRef.current()
+    }
     audio.addEventListener('timeupdate', onTime)
     audio.addEventListener('durationchange', onDuration)
     audio.addEventListener('play', onPlay)
     audio.addEventListener('pause', onPause)
     audio.addEventListener('ended', onEnded)
+    audio.addEventListener('error', onError)
     return () => {
       audio.removeEventListener('timeupdate', onTime)
       audio.removeEventListener('durationchange', onDuration)
       audio.removeEventListener('play', onPlay)
       audio.removeEventListener('pause', onPause)
       audio.removeEventListener('ended', onEnded)
+      audio.removeEventListener('error', onError)
     }
-  }, [])
+  }, [clearRescue, scheduleRescue])
 
-  const objectUrlRef = useRef<string | null>(null)
-
-  const loadAndPlay = useCallback((song: Song) => {
-    const audio = audioRef.current
-    if (!audio) return
-    // Liberar el object URL anterior para no fugar memoria.
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current)
-      objectUrlRef.current = null
-    }
-    // Si está descargada, reproducir desde el teléfono (funciona sin internet).
-    void getBlob(song.id)
-      .then((blob) => {
-        if (blob) {
-          objectUrlRef.current = URL.createObjectURL(blob)
-          audio.src = objectUrlRef.current
-        } else {
-          audio.src = api.streamUrl(song.id)
-        }
-        return audio.play()
-      })
-      .catch(() => {
-        audio.src = api.streamUrl(song.id)
-        void audio.play()
-      })
-  }, [])
+  const loadAndPlay = useCallback(
+    (song: Song) => {
+      const audio = audioRef.current
+      if (!audio) return
+      lastSongRef.current = song
+      clearRescue(true)
+      // TODO SÍNCRONO dentro del gesto del usuario: iOS solo permite iniciar
+      // audio así. La copia local (si existe) ya tiene URL preparada.
+      audio.src = localAudioUrl(song.id) ?? api.streamUrl(song.id)
+      void audio.play()
+      scheduleRescue()
+    },
+    [clearRescue, scheduleRescue],
+  )
 
   const playQueue = useCallback(
-    (songs: Song[], startIndex = 0) => {
+    (songs: Song[], startIndex = 0, src = '') => {
       if (songs.length === 0) return
       setQueue(songs)
       setIndex(startIndex)
+      setSource(src)
       loadAndPlay(songs[startIndex])
     },
     [loadAndPlay],
   )
 
+  const jumpTo = useCallback(
+    (i: number) => {
+      if (i < 0 || i >= queue.length) return
+      setIndex(i)
+      loadAndPlay(queue[i])
+    },
+    [queue, loadAndPlay],
+  )
+
   const next = useCallback(() => {
-    setIndex((i) => {
-      const ni = i + 1
-      if (ni >= queue.length) {
+    const len = queue.length
+    if (len === 0) return
+    const ni = pickNextIndex(index, len, shuffle)
+    if (ni >= len) {
+      // Fin de la cola en orden normal.
+      if (repeat === 'all') {
+        setIndex(0)
+        loadAndPlay(queue[0])
+      } else {
         audioRef.current?.pause()
-        return i
       }
-      loadAndPlay(queue[ni])
-      return ni
-    })
-  }, [queue, loadAndPlay])
+      return
+    }
+    setIndex(ni)
+    loadAndPlay(queue[ni])
+  }, [index, queue, shuffle, repeat, loadAndPlay])
 
   const nextRef = useRef(next)
   nextRef.current = next
@@ -151,6 +231,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const addToQueue = useCallback((song: Song) => {
     setQueue((q) => [...q, song])
+  }, [])
+
+  const toggleShuffle = useCallback(() => setShuffle((s) => !s), [])
+
+  const cycleRepeat = useCallback(
+    () => setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),
+    [],
+  )
+
+  // El volumen del elemento persiste aunque cambie el `src`.
+  const setVolume = useCallback((v: number) => {
+    const vv = Math.max(0, Math.min(1, v))
+    setVolumeState(vv)
+    if (audioRef.current) audioRef.current.volume = vv
   }, [])
 
   // Media Session: metadata + controles en pantalla de bloqueo.
@@ -185,14 +279,43 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playing,
       currentTime,
       duration,
+      source,
+      shuffle,
+      repeat,
+      volume,
       playQueue,
       toggle,
       next,
       prev,
       seek,
       addToQueue,
+      toggleShuffle,
+      cycleRepeat,
+      setVolume,
+      jumpTo,
     }),
-    [queue, index, current, playing, currentTime, duration, playQueue, toggle, next, prev, seek, addToQueue],
+    [
+      queue,
+      index,
+      current,
+      playing,
+      currentTime,
+      duration,
+      source,
+      shuffle,
+      repeat,
+      volume,
+      playQueue,
+      toggle,
+      next,
+      prev,
+      seek,
+      addToQueue,
+      toggleShuffle,
+      cycleRepeat,
+      setVolume,
+      jumpTo,
+    ],
   )
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>

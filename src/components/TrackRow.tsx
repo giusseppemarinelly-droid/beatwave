@@ -24,7 +24,7 @@ export function TrackRow({ song, number, onPress }: Props) {
       ) : song.coverArt ? (
         <img className="thumb" src={api.coverArtUrl(song.coverArt, 96)} alt="" loading="lazy" />
       ) : (
-        <span className="thumb" style={{ display: 'grid', placeItems: 'center', color: 'var(--text-3)' }}>
+        <span className="thumb" style={{ display: 'grid', placeItems: 'center', color: 'var(--outline)' }}>
           <IconNote size={18} />
         </span>
       )}

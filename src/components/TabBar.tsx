@@ -1,20 +1,22 @@
 import { NavLink } from 'react-router-dom'
-import { IconHome, IconLibrary, IconSearch } from './icons'
+import { IconCompass, IconHome, IconLibrary } from './icons'
 
+// Estilo "Aria": solo íconos, sin etiquetas.
 export function TabBar() {
   return (
     <nav className="tabbar">
-      <NavLink to="/" end className={({ isActive }) => (isActive ? 'active' : '')}>
-        <IconHome size={24} />
-        Inicio
+      <NavLink to="/" end className={({ isActive }) => (isActive ? 'active' : '')} aria-label="Inicio">
+        <IconHome size={26} />
       </NavLink>
-      <NavLink to="/buscar" className={({ isActive }) => (isActive ? 'active' : '')}>
-        <IconSearch size={24} />
-        Buscar
+      <NavLink to="/buscar" className={({ isActive }) => (isActive ? 'active' : '')} aria-label="Explorar">
+        <IconCompass size={26} />
       </NavLink>
-      <NavLink to="/biblioteca" className={({ isActive }) => (isActive ? 'active' : '')}>
-        <IconLibrary size={24} />
-        Biblioteca
+      <NavLink
+        to="/biblioteca"
+        className={({ isActive }) => (isActive ? 'active' : '')}
+        aria-label="Biblioteca"
+      >
+        <IconLibrary size={26} />
       </NavLink>
     </nav>
   )

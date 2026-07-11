@@ -13,7 +13,7 @@ export function DownloadAllButton({ songs }: { songs: Song[] }) {
 
   if (done) {
     return (
-      <button className="btn-secondary done" disabled>
+      <button className="btn-glass done" disabled>
         <IconDownloaded size={20} />
         Guardado
       </button>
@@ -21,7 +21,7 @@ export function DownloadAllButton({ songs }: { songs: Song[] }) {
   }
 
   return (
-    <button className="btn-secondary" onClick={() => void downloadMany(remaining)} disabled={busy}>
+    <button className="btn-glass" onClick={() => void downloadMany(remaining)} disabled={busy}>
       {busy ? <span className="spin-inline" /> : <IconDownload size={20} />}
       {busy ? `${songs.length - remaining.length}/${songs.length}` : 'Descargar'}
     </button>

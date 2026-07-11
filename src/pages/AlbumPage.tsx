@@ -27,12 +27,12 @@ export function AlbumPage() {
   const songs = album?.song ?? []
 
   function playAll(shuffle = false) {
-    if (songs.length === 0) return
+    if (songs.length === 0 || !album) return
     if (shuffle) {
       const mixed = [...songs].sort(() => Math.random() - 0.5)
-      playQueue(mixed)
+      playQueue(mixed, 0, album.name)
     } else {
-      playQueue(songs)
+      playQueue(songs, 0, album.name)
     }
   }
 
@@ -48,13 +48,15 @@ export function AlbumPage() {
 
       {album && (
         <>
-          <div className="detail-hero">
-            <Artwork coverArt={album.coverArt} alt={album.name} size={600} />
-            <h2>{album.name}</h2>
-            <button className="sub" onClick={() => album.artistId && navigate(`/artista/${album.artistId}`)}>
+          <div className="detail">
+            <div className="detail-art">
+              <Artwork coverArt={album.coverArt} alt={album.name} size={600} />
+            </div>
+            <h2 className="detail-title">{album.name}</h2>
+            <button className="detail-sub" onClick={() => album.artistId && navigate(`/artista/${album.artistId}`)}>
               {album.artist}
             </button>
-            <span className="meta">
+            <span className="detail-meta">
               {album.year ? `${album.year} · ` : ''}
               {album.songCount} canciones · {fmtDuration(album.duration)}
             </span>
@@ -65,7 +67,7 @@ export function AlbumPage() {
               <IconPlay size={20} />
               Reproducir
             </button>
-            <button className="btn-secondary" onClick={() => playAll(true)}>
+            <button className="btn-glass" onClick={() => playAll(true)}>
               <IconShuffle size={20} />
               Aleatorio
             </button>
@@ -74,7 +76,7 @@ export function AlbumPage() {
 
           <div className="track-list">
             {songs.map((s, i) => (
-              <TrackRow key={s.id} song={s} number={s.track ?? i + 1} onPress={() => playQueue(songs, i)} />
+              <TrackRow key={s.id} song={s} number={s.track ?? i + 1} onPress={() => playQueue(songs, i, album.name)} />
             ))}
           </div>
         </>
