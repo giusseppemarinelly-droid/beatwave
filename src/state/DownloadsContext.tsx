@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { deleteSong, getDownloadedIds, primeBlobUrls, saveSong } from '../lib/downloads'
+import { deleteSong, getDownloadedIds, loadOfflineIndex, saveSong } from '../lib/downloads'
 import type { Song } from '../lib/types'
 
 interface DownloadsState {
@@ -15,8 +15,8 @@ interface DownloadsState {
   ids: Set<string>
   /** IDs descargándose ahora mismo. */
   pending: Set<string>
-  download: (song: Song) => Promise<void>
-  downloadMany: (songs: Song[]) => Promise<void>
+  download: (song: Song, source?: string) => Promise<void>
+  downloadMany: (songs: Song[], source?: string) => Promise<void>
   remove: (id: string) => Promise<void>
 }
 
@@ -28,14 +28,14 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void getDownloadedIds().then(setIds)
-    // Prepara las URLs locales para que el play sea síncrono (requisito iOS).
-    void primeBlobUrls()
+    // Índice de descargas en memoria (el audio se lee al reproducir).
+    void loadOfflineIndex()
   }, [])
 
-  const download = useCallback(async (song: Song) => {
+  const download = useCallback(async (song: Song, source?: string) => {
     setPending((p) => new Set(p).add(song.id))
     try {
-      await saveSong(song)
+      await saveSong(song, source)
       setIds((s) => new Set(s).add(song.id))
     } finally {
       setPending((p) => {
@@ -47,11 +47,11 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const downloadMany = useCallback(
-    async (songs: Song[]) => {
+    async (songs: Song[], source?: string) => {
       // Secuencial a propósito: no saturar el servidor ni la memoria.
       for (const song of songs) {
         try {
-          await download(song)
+          await download(song, source)
         } catch {
           // seguir con las demás si una falla
         }

@@ -9,6 +9,10 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      // El SW se registra a mano en src/lib/sw-update.ts (necesitamos
+      // updateViaCache + recarga al actualizar; el registro que inyecta el
+      // plugin no hace ni lo uno ni lo otro y dejaba la app una versión atrás).
+      injectRegister: null,
       manifest: {
         name: 'BeatWave',
         short_name: 'BeatWave',
@@ -25,7 +29,7 @@ export default defineConfig({
       },
       workbox: {
         // No cachear el streaming de audio en el SW (las descargas offline
-        // se manejan aparte con IndexedDB).
+        // se manejan aparte con IndexedDB + data: URLs; ver src/lib/downloads.ts).
         navigateFallbackDenylist: [/^\/rest\//],
         runtimeCaching: [
           {
@@ -45,18 +49,6 @@ export default defineConfig({
               expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 90 },
             },
           },
-          {
-            // Audio descargado: se sirve desde Cache Storage vía SW.
-            // iOS NO reproduce blob: URLs en PWAs instaladas (el reloj no
-            // arranca), pero sí URLs same-origin servidas por el SW con
-            // soporte de range requests.
-            urlPattern: /\/offline-audio\//,
-            handler: 'CacheOnly',
-            options: {
-              cacheName: 'beatwave-audio',
-              rangeRequests: true,
-            },
-          },
         ],
       },
     }),
@@ -66,6 +58,11 @@ export default defineConfig({
     proxy: {
       '/rest': {
         target: process.env.NAVIDROME_URL ?? 'http://localhost:4533',
+        changeOrigin: true,
+      },
+      // Backend de descargas (spotdl), ver server/index.mjs.
+      '/api': {
+        target: process.env.SPOTDL_SERVER_URL ?? 'http://localhost:4600',
         changeOrigin: true,
       },
     },
@@ -78,6 +75,10 @@ export default defineConfig({
     proxy: {
       '/rest': {
         target: process.env.NAVIDROME_URL ?? 'http://localhost:4533',
+        changeOrigin: true,
+      },
+      '/api': {
+        target: process.env.SPOTDL_SERVER_URL ?? 'http://localhost:4600',
         changeOrigin: true,
       },
     },

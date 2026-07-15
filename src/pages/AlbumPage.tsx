@@ -71,7 +71,7 @@ export function AlbumPage() {
               <IconShuffle size={20} />
               Aleatorio
             </button>
-            <DownloadAllButton songs={songs} />
+            <DownloadAllButton songs={songs} source={album.name} />
           </div>
 
           <div className="track-list">

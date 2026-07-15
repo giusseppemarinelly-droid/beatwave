@@ -207,7 +207,7 @@ export function FullPlayer({ open, onClose }: { open: boolean; onClose: () => vo
       <Sheet open={sheet === 'more'} onClose={() => setSheet(null)} title="Opciones">
         <button
           className="sheet-item"
-          onClick={() => void (isDownloaded ? remove(current.id) : download(current))}
+          onClick={() => void (isDownloaded ? remove(current.id) : download(current, source))}
           disabled={pending.has(current.id)}
         >
           <span className="ico">

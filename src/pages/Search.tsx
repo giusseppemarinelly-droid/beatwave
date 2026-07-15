@@ -5,6 +5,7 @@ import type { Album, Genre, SearchResult, Song } from '../lib/types'
 import { usePlayer } from '../state/PlayerContext'
 import { AlbumCard } from '../components/AlbumCard'
 import { TrackRow } from '../components/TrackRow'
+import { DownloadCard } from '../components/DownloadCard'
 import { IconNote, IconSearch } from '../components/icons'
 
 // Degradados para el mosaico de categorías (sin imágenes editoriales).
@@ -42,16 +43,18 @@ export function Search() {
       setResult(null)
       return
     }
-    timer.current = setTimeout(() => {
-      setBusy(true)
-      api
-        .search(query.trim())
-        .then(setResult)
-        .catch(() => setResult(null))
-        .finally(() => setBusy(false))
-    }, 300)
+    timer.current = setTimeout(() => runSearch(query.trim()), 300)
     return () => clearTimeout(timer.current)
   }, [query])
+
+  function runSearch(q: string) {
+    setBusy(true)
+    return api
+      .search(q)
+      .then(setResult)
+      .catch(() => setResult(null))
+      .finally(() => setBusy(false))
+  }
 
   const songs = result?.song ?? []
   const albums = result?.album ?? []
@@ -82,6 +85,10 @@ export function Search() {
         <>
           {busy && <div className="spinner" />}
           {nothing && !busy && <p className="empty-note">Sin resultados para “{query}”.</p>}
+
+          {!busy && (
+            <DownloadCard key={query.trim()} query={query.trim()} onDownloaded={() => runSearch(query.trim())} />
+          )}
 
           {songs.length > 0 && (
             <section className="section">

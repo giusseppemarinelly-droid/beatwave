@@ -7,6 +7,7 @@ import { useDownloads } from '../state/DownloadsContext'
 import { usePlayer } from '../state/PlayerContext'
 import { AlbumCard } from '../components/AlbumCard'
 import { Artwork } from '../components/Artwork'
+import { Sheet } from '../components/Sheet'
 import { TrackRow } from '../components/TrackRow'
 import { IconHeart, IconMoreVert, IconNote, IconPlay, IconPlus, IconTrash } from '../components/icons'
 
@@ -20,6 +21,44 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'descargas', label: 'Descargas' },
 ]
 
+interface PlaylistRef {
+  id: string
+  name: string
+}
+
+interface DownloadGroup {
+  name: string
+  /** null = no corresponde a ninguna playlist real (no se puede "entrar"). */
+  playlistId: string | null
+  items: DownloadEntry[]
+}
+
+/**
+ * Agrupa las descargas por su playlist de origen. Prioriza el origen
+ * guardado al descargar; si no hay (descargas de antes de ese cambio), busca
+ * en qué playlist está la canción AHORA (`playlistBySong`, armado con datos
+ * del servidor). Solo si tampoco aparece en ninguna playlist cae en
+ * "Otras descargas". `downloads` ya viene ordenado por fecha desc, así que el
+ * grupo con la descarga más reciente queda arriba.
+ */
+function groupDownloads(
+  downloads: DownloadEntry[],
+  playlistBySong: Map<string, PlaylistRef> | null,
+): DownloadGroup[] {
+  const groups = new Map<string, DownloadGroup>()
+  for (const d of downloads) {
+    // La membresía ACTUAL (con id, para poder navegar) manda sobre el origen
+    // guardado al descargar; si la canción ya no está en esa playlist, cae al
+    // nombre guardado (sin id, no se puede "entrar" a verla).
+    const ref = playlistBySong?.get(d.song.id)
+    const name = ref?.name ?? d.source ?? 'Otras descargas'
+    const existing = groups.get(name)
+    if (existing) existing.items.push(d)
+    else groups.set(name, { name, playlistId: ref?.id ?? null, items: [d] })
+  }
+  return [...groups.values()]
+}
+
 export function Library() {
   const [tab, setTab] = useState<Tab>('playlists')
   const [playlists, setPlaylists] = useState<Playlist[] | null>(null)
@@ -27,19 +66,44 @@ export function Library() {
   const [albums, setAlbums] = useState<Album[] | null>(null)
   const [starred, setStarred] = useState<Song[] | null>(null)
   const [downloads, setDownloads] = useState<DownloadEntry[] | null>(null)
+  const [playlistBySong, setPlaylistBySong] = useState<Map<string, PlaylistRef> | null>(null)
+  const [menuFor, setMenuFor] = useState<Playlist | null>(null)
   const { playQueue } = usePlayer()
   const { remove } = useDownloads()
   const navigate = useNavigate()
 
   // Carga perezosa por pestaña (cachea en estado).
   useEffect(() => {
-    if ((tab === 'playlists' || tab === 'artistas') && artists === null) void api.getArtists().then(setArtists)
+    if (tab === 'artistas' && artists === null) void api.getArtists().then(setArtists)
     if (tab === 'playlists' && playlists === null) void api.getPlaylists().then(setPlaylists)
     if (tab === 'albumes' && albums === null)
       void api.getAlbumList('alphabeticalByName', 200).then(setAlbums)
     if (tab === 'favoritos' && starred === null) void api.getStarredSongs().then(setStarred)
-    if (tab === 'descargas') void listDownloads().then(setDownloads)
-  }, [tab, playlists, artists, albums, starred])
+    if (tab === 'descargas') {
+      void listDownloads().then(setDownloads)
+      // Reconstruye a qué playlist pertenece cada canción AHORA, para agrupar
+      // también las descargas viejas que no guardaron su origen. Requiere
+      // conexión; si falla (sin internet), esas descargas quedan en "Otras
+      // descargas" — el resto de la pestaña sigue funcionando offline.
+      if (playlistBySong === null) {
+        void api
+          .getPlaylists()
+          .then((pls) => Promise.all(pls.map((p) => api.getPlaylist(p.id))))
+          .then((full) => {
+            const map = new Map<string, PlaylistRef>()
+            for (const pl of full) {
+              for (const song of pl.entry ?? []) {
+                if (!map.has(song.id)) map.set(song.id, { id: pl.id, name: pl.name })
+              }
+            }
+            setPlaylistBySong(map)
+          })
+          .catch(() => {
+            /* sin conexión: se deja para más adelante */
+          })
+      }
+    }
+  }, [tab, playlists, artists, albums, starred, playlistBySong])
 
   async function newPlaylist() {
     const name = prompt('Nombre de la playlist:')
@@ -87,58 +151,47 @@ export function Library() {
         </span>
       </button>
 
-      {/* ---- Playlists (vista compuesta con artistas recientes) ---- */}
+      {/* ---- Playlists ---- */}
       {tab === 'playlists' && (
-        <>
-          {artists && artists.length > 0 && (
-            <section className="section">
-              <div className="section-head">
-                <h4 className="eyebrow" style={{ margin: 0 }}>Artistas recientes</h4>
-                <button className="see-all" onClick={() => setTab('artistas')}>Ver todo</button>
-              </div>
-              <div className="circles">
-                {artists.slice(0, 4).map((ar) => (
-                  <button key={ar.id} className="circle" onClick={() => navigate(`/artista/${ar.id}`)}>
-                    <Artwork coverArt={ar.coverArt} alt={ar.name} size={300} />
-                    <div>
-                      <div className="circle-name">{ar.name}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
+        <section className="section">
+          <h4 className="eyebrow">Playlists</h4>
+          <button className="new-playlist-btn" onClick={() => void newPlaylist()}>
+            <span className="plus-box"><IconPlus size={22} /></span>
+            Nueva playlist
+          </button>
+          {playlists === null ? (
+            <div className="spinner" />
+          ) : playlists.length === 0 ? (
+            <p className="empty-note">Crea tu primera playlist con el botón de arriba.</p>
+          ) : (
+            <div className="glass-list">
+              {playlists.map((pl) => (
+                <button key={pl.id} className="glass-row" onClick={() => navigate(`/playlist/${pl.id}`)}>
+                  {pl.coverArt ? (
+                    <img className="art" src={api.coverArtUrl(pl.coverArt, 120)} alt="" loading="lazy" />
+                  ) : (
+                    <span className="art-fallback"><IconNote size={20} /></span>
+                  )}
+                  <span className="info">
+                    <span className="name">{pl.name}</span>
+                    <span className="sub">Playlist • {pl.songCount} canciones</span>
+                  </span>
+                  <span
+                    className="row-more"
+                    role="button"
+                    aria-label="Opciones de la playlist"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setMenuFor(pl)
+                    }}
+                  >
+                    <IconMoreVert size={20} />
+                  </span>
+                </button>
+              ))}
+            </div>
           )}
-
-          <section className="section">
-            <h4 className="eyebrow">Playlists</h4>
-            <button className="new-playlist-btn" onClick={() => void newPlaylist()}>
-              <span className="plus-box"><IconPlus size={22} /></span>
-              Nueva playlist
-            </button>
-            {playlists === null ? (
-              <div className="spinner" />
-            ) : playlists.length === 0 ? (
-              <p className="empty-note">Crea tu primera playlist con el botón de arriba.</p>
-            ) : (
-              <div className="glass-list">
-                {playlists.map((pl) => (
-                  <button key={pl.id} className="glass-row" onClick={() => navigate(`/playlist/${pl.id}`)}>
-                    {pl.coverArt ? (
-                      <img className="art" src={api.coverArtUrl(pl.coverArt, 120)} alt="" loading="lazy" />
-                    ) : (
-                      <span className="art-fallback"><IconNote size={20} /></span>
-                    )}
-                    <span className="info">
-                      <span className="name">{pl.name}</span>
-                      <span className="sub">Playlist • {pl.songCount} canciones</span>
-                    </span>
-                    <span className="row-more" aria-hidden="true"><IconMoreVert size={20} /></span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
-        </>
+        </section>
       )}
 
       {/* ---- Artistas ---- */}
@@ -191,7 +244,7 @@ export function Library() {
           </div>
         ))}
 
-      {/* ---- Descargas ---- */}
+      {/* ---- Descargas: un acceso por playlist, entra a verlas ahí mismo ---- */}
       {tab === 'descargas' &&
         (downloads === null ? (
           <div className="spinner" />
@@ -203,31 +256,72 @@ export function Library() {
               {downloads.length} {downloads.length === 1 ? 'canción' : 'canciones'} ·{' '}
               {fmtSize(downloads.reduce((acc, d) => acc + d.size, 0))} en tu dispositivo
             </p>
-            <div className="track-list">
-              {downloads.map((d, i) => (
-                <div key={d.song.id} style={{ display: 'flex', alignItems: 'center' }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <TrackRow
-                      song={d.song}
-                      onPress={() => playQueue(downloads.map((x) => x.song), i, 'Descargas')}
-                    />
-                  </div>
+            <div className="glass-list">
+              {groupDownloads(downloads, playlistBySong).map((group) =>
+                group.playlistId ? (
                   <button
-                    className="row-trash"
-                    aria-label="Quitar descarga"
-                    onClick={() => {
-                      void remove(d.song.id).then(() =>
-                        setDownloads((prev) => prev?.filter((x) => x.song.id !== d.song.id) ?? null),
-                      )
-                    }}
+                    key={group.name}
+                    className="glass-row"
+                    onClick={() => navigate(`/playlist/${group.playlistId}?offline=1`)}
                   >
-                    <IconTrash size={18} />
+                    <span className="art-fallback"><IconNote size={20} /></span>
+                    <span className="info">
+                      <span className="name">{group.name}</span>
+                      <span className="sub">
+                        {group.items.length} {group.items.length === 1 ? 'descargada' : 'descargadas'}
+                      </span>
+                    </span>
                   </button>
-                </div>
-              ))}
+                ) : (
+                  <div key={group.name} className="track-list" style={{ padding: '8px 0' }}>
+                    <h4 className="eyebrow">{group.name}</h4>
+                    {group.items.map((d) => (
+                      <div key={d.song.id} style={{ display: 'flex', alignItems: 'center' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <TrackRow
+                            song={d.song}
+                            onPress={() =>
+                              playQueue(group.items.map((x) => x.song), group.items.indexOf(d), group.name)
+                            }
+                          />
+                        </div>
+                        <button
+                          className="row-trash"
+                          aria-label="Quitar descarga"
+                          onClick={() => {
+                            void remove(d.song.id).then(() =>
+                              setDownloads((prev) => prev?.filter((x) => x.song.id !== d.song.id) ?? null),
+                            )
+                          }}
+                        >
+                          <IconTrash size={18} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ),
+              )}
             </div>
           </>
         ))}
+
+      <Sheet open={!!menuFor} onClose={() => setMenuFor(null)} title={menuFor?.name}>
+        <button
+          className="sheet-item danger"
+          onClick={() => {
+            if (!menuFor) return
+            if (!confirm(`¿Eliminar la playlist "${menuFor.name}"? Esto no se puede deshacer.`)) return
+            const id = menuFor.id
+            setMenuFor(null)
+            void api.deletePlaylist(id).then(() => {
+              setPlaylists((prev) => prev?.filter((p) => p.id !== id) ?? null)
+            })
+          }}
+        >
+          <span className="ico"><IconTrash size={20} /></span>
+          Eliminar playlist
+        </button>
+      </Sheet>
     </>
   )
 }

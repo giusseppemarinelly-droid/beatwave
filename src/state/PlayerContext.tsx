@@ -9,7 +9,9 @@ import {
   type ReactNode,
 } from 'react'
 import { api } from '../lib/api'
-import { localAudioUrl } from '../lib/downloads'
+import { diag } from '../lib/diag'
+import { getAudioDataUrl, isDownloaded, localAudioUrl } from '../lib/downloads'
+import { setUpdateGuard } from '../lib/sw-update'
 import type { Song } from '../lib/types'
 
 // Motor del reproductor: un único <audio> global, cola de reproducción,
@@ -41,9 +43,30 @@ interface PlayerState {
   setVolume: (v: number) => void
   /** Salta a una posición concreta de la cola actual. */
   jumpTo: (index: number) => void
+  /** Estado interno del audio, para el diagnóstico en Ajustes. */
+  getDiagnostics: () => [string, string][]
 }
 
 const PlayerContext = createContext<PlayerState | null>(null)
+
+/** WAV de silencio (8 muestras). Solo sirve para desbloquear el audio en iOS. */
+const SILENT_WAV =
+  'data:audio/wav;base64,UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YRAAAAAAAAAAAAAAAAAAAAAAAAAA'
+
+const MEDIA_ERR = ['—', 'abortado', 'red', 'no se pudo decodificar', 'formato no soportado']
+
+/** play() dejando anotado el resultado. Un rechazo aquí es LA pista en iOS. */
+function play(audio: HTMLAudioElement): void {
+  void audio
+    .play()
+    .then(() => {
+      diag.play = 'ok'
+    })
+    .catch((e: DOMException) => {
+      // NotAllowedError = iOS bloqueó el audio por estar fuera de un gesto.
+      diag.play = `FALLÓ: ${e?.name}`
+    })
+}
 
 /** Índice siguiente respetando shuffle (evita repetir el actual si hay opciones). */
 function pickNextIndex(i: number, len: number, shuffle: boolean): number {
@@ -75,6 +98,43 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     audioRef.current.preload = 'auto'
   }
 
+  // Desbloqueo del audio en iOS. Un <audio> recién creado solo puede empezar a
+  // sonar si play() ocurre DENTRO de un gesto del usuario; una vez que eso pasa
+  // una sola vez, iOS ya permite plays programáticos (cambio de pista, rescate,
+  // o audio local que hubo que leer de IndexedDB).
+  // Sin esto, al abrir la app en frío y sin conexión la primera canción se
+  // quedaba clavada en 0:00: su data: URL todavía no estaba en memoria, se
+  // asignaba dentro de un .then() (ya fuera del gesto) e iOS lo bloqueaba.
+  const unlockedRef = useRef(false)
+
+  useEffect(() => {
+    const unlock = () => {
+      const audio = audioRef.current
+      if (!audio || unlockedRef.current) return
+      unlockedRef.current = true
+      if (audio.src) return // ya hay algo cargado: no lo pisemos
+      audio.src = SILENT_WAV
+      void audio
+        .play()
+        .then(() => {
+          diag.unlock = 'ok'
+          audio.pause()
+        })
+        .catch((e: DOMException) => {
+          // AbortError = loadAndPlay ya puso la canción real encima. El gesto
+          // igual se consumió, así que el elemento queda desbloqueado.
+          diag.unlock = e?.name === 'AbortError' ? 'ok (lo pisó la canción)' : `FALLÓ: ${e?.name}`
+        })
+    }
+    const opts = { capture: true, passive: true } as const
+    document.addEventListener('pointerdown', unlock, opts)
+    document.addEventListener('touchend', unlock, opts)
+    return () => {
+      document.removeEventListener('pointerdown', unlock, opts)
+      document.removeEventListener('touchend', unlock, opts)
+    }
+  }, [])
+
   const lastSongRef = useRef<Song | null>(null)
   // Auto-rescate (iOS PWA): a veces tras perder red o volver del modo avión
   // el audio queda clavado en 0:00 aunque el servidor responda. Si a los
@@ -98,12 +158,29 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const stuck = !audio.paused && audio.currentTime < 0.1
       if (!stuck || rescueRef.current.tries >= 2) return
       rescueRef.current.tries += 1
-      // Preferir la copia local; si no hay, streaming fresco
-      // (el parámetro extra evita cualquier caché/SW en mal estado).
-      audio.src = localAudioUrl(song.id) ?? `${api.streamUrl(song.id)}&nc=${Date.now()}`
-      audio.load()
-      void audio.play()
-      scheduleRescue()
+      diag.rescues += 1
+      const cached = localAudioUrl(song.id)
+      if (cached) {
+        // Ya la teníamos en memoria y aun así se atascó: reintentar la MISMA
+        // copia local. Nunca "saltar" a streaming solo porque el rescate se
+        // disparó — eso es justo lo que dejaba el audio colgado sin VPN
+        // cuando la canción SÍ estaba descargada, solo que su conversión a
+        // data: URL tardó un poco más de los 4s del temporizador.
+        audio.src = cached
+        audio.load()
+        void audio.play()
+        scheduleRescue()
+        return
+      }
+      // No está en memoria todavía: preguntarle a IndexedDB de verdad (fuente
+      // autoritativa) antes de resignarnos a streaming.
+      void getAudioDataUrl(song.id).then((url) => {
+        if (lastSongRef.current !== song) return
+        audio.src = url ?? `${api.streamUrl(song.id)}&nc=${Date.now()}`
+        audio.load()
+        void audio.play()
+        scheduleRescue()
+      })
     }, 4000)
   }, [clearRescue])
 
@@ -120,7 +197,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       // Ya avanza: el rescate pendiente no hace falta.
       if (audio.currentTime > 0.5 && rescueRef.current.timer != null) clearRescue(true)
     }
-    const onError = () => scheduleRescue()
+    const onError = () => {
+      diag.error = MEDIA_ERR[audio.error?.code ?? 0] ?? '—'
+      scheduleRescue()
+    }
     const onDuration = () => setDuration(audio.duration || 0)
     const onPlay = () => setPlaying(true)
     const onPause = () => setPlaying(false)
@@ -154,14 +234,86 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!audio) return
       lastSongRef.current = song
       clearRescue(true)
-      // TODO SÍNCRONO dentro del gesto del usuario: iOS solo permite iniciar
-      // audio así. La copia local (si existe) ya tiene URL preparada.
-      audio.src = localAudioUrl(song.id) ?? api.streamUrl(song.id)
-      void audio.play()
+      // SÍNCRONO dentro del gesto del usuario: iOS solo permite iniciar audio
+      // así. Si la data: URL local ya está en memoria, se usa al instante.
+      const local = localAudioUrl(song.id)
+      if (local) {
+        diag.source = 'copia local (en memoria)'
+        audio.src = local
+        play(audio)
+      } else {
+        // No está en memoria: preguntarle a IndexedDB DE VERDAD antes de
+        // decidir. Antes esto solo miraba `isDownloaded()` (un Set en memoria
+        // que se llena de forma asíncrona al abrir la app) y, si aún no había
+        // terminado de cargar, mandaba a streaming una canción que en
+        // realidad SÍ estaba descargada — por eso solo sonaba con VPN.
+        // getAudioDataUrl consulta IndexedDB directamente, así que es la
+        // fuente de verdad real (no puede dar falso negativo).
+        diag.source = 'comprobando IndexedDB…'
+        void getAudioDataUrl(song.id)
+          .then((url) => {
+            if (lastSongRef.current !== song) return // el usuario ya cambió de canción
+            if (url) {
+              diag.source = 'copia local (leída de IndexedDB)'
+              audio.src = url
+            } else {
+              diag.source = 'streaming (servidor)'
+              audio.src = api.streamUrl(song.id)
+            }
+            play(audio)
+          })
+          .catch((e: Error) => {
+            diag.error = `IndexedDB: ${e?.name ?? e}`
+            if (lastSongRef.current === song) {
+              diag.source = 'streaming (servidor, tras error de IndexedDB)'
+              audio.src = api.streamUrl(song.id)
+              play(audio)
+            }
+          })
+      }
       scheduleRescue()
     },
     [clearRescue, scheduleRescue],
   )
+
+  // No recargar la app para actualizarla mientras suena música.
+  useEffect(() => {
+    setUpdateGuard(() => !!audioRef.current && !audioRef.current.paused)
+  }, [])
+
+  const getDiagnostics = useCallback((): [string, string][] => {
+    const a = audioRef.current
+    const src = a?.src ?? ''
+    return [
+      ['Desbloqueo iOS', diag.unlock],
+      ['Último play()', diag.play],
+      ['Fuente', diag.source],
+      [
+        'src cargada',
+        src === SILENT_WAV
+          ? 'ninguna (solo el silencio)'
+          : src.startsWith('data:')
+            ? 'local (data:)'
+            : src
+              ? 'servidor (http)'
+              : 'ninguna',
+      ],
+      ['Error de audio', diag.error],
+      ['readyState', String(a?.readyState ?? '—')],
+      ['Tiempo', a ? `${a.currentTime.toFixed(1)}s / ${(a.duration || 0).toFixed(1)}s` : '—'],
+      ['Reintentos', String(diag.rescues)],
+      ['Conexión', navigator.onLine ? 'online' : 'offline'],
+    ]
+  }, [])
+
+  // Deja lista en memoria la pista actual y la siguiente (si están descargadas)
+  // para que el cambio de pista sea inmediato. Las demás se leen bajo demanda.
+  useEffect(() => {
+    if (index < 0) return
+    for (const song of [queue[index], queue[index + 1]]) {
+      if (song && isDownloaded(song.id) && !localAudioUrl(song.id)) void getAudioDataUrl(song.id)
+    }
+  }, [queue, index])
 
   const playQueue = useCallback(
     (songs: Song[], startIndex = 0, src = '') => {
@@ -293,8 +445,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       cycleRepeat,
       setVolume,
       jumpTo,
+      getDiagnostics,
     }),
     [
+      getDiagnostics,
       queue,
       index,
       current,

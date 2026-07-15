@@ -205,6 +205,10 @@ class SubsonicApi {
     await this.request('updatePlaylist', { playlistId, songIndexToRemove: index })
   }
 
+  async deletePlaylist(id: string): Promise<void> {
+    await this.request('deletePlaylist', { id })
+  }
+
   async star(id: string): Promise<void> {
     await this.request('star', { id })
   }
@@ -216,6 +220,17 @@ class SubsonicApi {
   async getStarredSongs(): Promise<Song[]> {
     const r = await this.request<{ starred2: { song?: Song[] } }>('getStarred2')
     return r.starred2.song ?? []
+  }
+
+  /** Dispara un escaneo de la biblioteca (tras bajar algo con spotdl, por ejemplo). */
+  async startScan(): Promise<void> {
+    await this.request('startScan')
+  }
+
+  /** true mientras Navidrome sigue escaneando. */
+  async isScanning(): Promise<boolean> {
+    const r = await this.request<{ scanStatus: { scanning: boolean } }>('getScanStatus')
+    return r.scanStatus.scanning
   }
 
   /** URL de streaming de una canción (para el elemento <audio>). */

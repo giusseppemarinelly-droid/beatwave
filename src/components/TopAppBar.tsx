@@ -1,17 +1,22 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../state/AuthContext'
+import { useDownloads } from '../state/DownloadsContext'
+import { usePlayer } from '../state/PlayerContext'
 import { Sheet } from './Sheet'
 import { IconLogout, IconPerson, IconSearch, IconSettings } from './icons'
 
 // Sello de versión visible (útil para confirmar que el PWA cargó lo último).
-const BUILD = 'Aria · 11 jul 2026'
+const BUILD = 'Aria · 13 jul 2026 · offline-fix'
 
 /** Barra superior fija estilo "Aria": avatar + marca + acciones. */
 export function TopAppBar({ showSearch = false }: { showSearch?: boolean }) {
   const { username, logout } = useAuth()
+  const { getDiagnostics } = usePlayer()
+  const { ids } = useDownloads()
   const navigate = useNavigate()
   const [settings, setSettings] = useState(false)
+  const [diag, setDiag] = useState(false)
   const initial = (username || '?').charAt(0).toUpperCase()
 
   return (
@@ -49,9 +54,27 @@ export function TopAppBar({ showSearch = false }: { showSearch?: boolean }) {
           <span className="ico"><IconLogout size={20} /></span>
           Cerrar sesión
         </button>
-        <p style={{ textAlign: 'center', color: 'var(--outline)', fontSize: 12, marginTop: 14 }}>
+        <p
+          style={{ textAlign: 'center', color: 'var(--outline)', fontSize: 12, marginTop: 14 }}
+          onClick={() => setDiag((d) => !d)}
+        >
           {BUILD}
         </p>
+
+        {/* Diagnóstico del reproductor: se abre tocando el sello de versión.
+            Temporal, para depurar el audio offline en iOS (no hay consola). */}
+        {diag && (
+          <div style={{ fontSize: 12, lineHeight: 1.7, padding: '4px 2px 10px' }}>
+            {[...getDiagnostics(), ['Descargas', String(ids.size)] as [string, string]].map(
+              ([k, v]) => (
+                <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+                  <span style={{ color: 'var(--outline)' }}>{k}</span>
+                  <span style={{ textAlign: 'right', wordBreak: 'break-word' }}>{v}</span>
+                </div>
+              ),
+            )}
+          </div>
+        )}
       </Sheet>
     </header>
   )

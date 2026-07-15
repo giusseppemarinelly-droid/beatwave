@@ -615,6 +615,57 @@ img {
   color: var(--outline);
 }
 
+/* ---------- explorar: descargar de internet (spotdl) ---------- */
+
+.download-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: var(--r-lg);
+  background: var(--glass-strong);
+  border: 1px solid var(--stroke);
+  backdrop-filter: blur(30px);
+  -webkit-backdrop-filter: blur(30px);
+  margin: 4px 0 24px;
+}
+.download-card-text {
+  flex: 1;
+  color: var(--outline);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.download-card-btn {
+  flex: 0 0 auto;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  padding: 10px 18px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.download-card.done {
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  padding: 12px 18px;
+  margin: 4px 0 24px;
+  border-radius: var(--r-lg);
+  background: var(--glass-strong);
+  border: 1px solid var(--stroke);
+}
+.download-card.picking {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.download-card.picking .glass-list {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
 /* ---------- explorar: categorías (bento) ---------- */
 
 .category-grid {
@@ -1487,6 +1538,9 @@ img {
   -webkit-backdrop-filter: blur(6px);
   z-index: 40;
   animation: fade-in 0.2s;
+  /* Que arrastrar sobre el backdrop no mueva la página de fondo. */
+  touch-action: none;
+  overscroll-behavior: none;
 }
 .sheet {
   position: fixed;
@@ -1506,6 +1560,11 @@ img {
   animation: slide-up 0.3s cubic-bezier(0.32, 0.72, 0, 1);
   max-height: 76vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  /* Que el scroll de la lista no se "encadene" a la página de fondo al
+     llegar arriba/abajo del todo. */
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .sheet-handle {
   width: 40px;
