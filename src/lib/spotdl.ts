@@ -7,7 +7,7 @@ export interface DownloadJob {
   message: string
 }
 
-export interface SpotifyCandidate {
+export interface TrackCandidate {
   id: string
   title: string
   artists: string
@@ -17,17 +17,17 @@ export interface SpotifyCandidate {
   url: string
 }
 
-/** Busca en Spotify (sin descargar) y devuelve varios candidatos para elegir. */
-export async function searchCandidates(query: string): Promise<SpotifyCandidate[]> {
+/** Busca en YouTube Music (sin descargar) y devuelve varios candidatos para elegir. */
+export async function searchCandidates(query: string): Promise<TrackCandidate[]> {
   const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`)
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null
     throw new Error(body?.error ?? 'No se pudo buscar')
   }
-  return res.json() as Promise<SpotifyCandidate[]>
+  return res.json() as Promise<TrackCandidate[]>
 }
 
-/** Pide al backend que baje `query` (texto libre o URL de Spotify) a la carpeta de música. */
+/** Pide al backend que baje `query` (texto libre o URL de Spotify/YouTube Music) a la carpeta de música. */
 export async function requestDownload(query: string): Promise<{ id: string }> {
   const res = await fetch('/api/download', {
     method: 'POST',

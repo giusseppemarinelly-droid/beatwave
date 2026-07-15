@@ -1,14 +1,13 @@
-"""Worker persistente: busca en Spotify y devuelve varios candidatos por consulta.
+"""Worker persistente: busca canciones en YouTube Music y devuelve varios
+candidatos por consulta (sin descargar nada).
 
-Se queda vivo leyendo una consulta JSON por línea de stdin y respondiendo una
-línea JSON por stdout. Corre como un solo proceso de larga duración porque el
-"login" anónimo de spotdl (SpotipyFree) tarda bastantes segundos — hacerlo una
-sola vez al arrancar en vez de en cada búsqueda es lo que hace que el buscador
-se sienta rápido.
-
-Usa las credenciales públicas que trae spotdl por defecto (las mismas que usa
-`spotdl download` cuando no le pasás --client-id/--client-secret), así que no
-hace falta una cuenta de desarrollador de Spotify propia.
+Usa YouTube Music en vez de la búsqueda "gratis" de Spotify porque esta
+última tarda ~10-15s por consulta (login anónimo en cada llamada) mientras
+que YouTube Music responde en menos de 1-2s. La calidad de las etiquetas
+finales no se resiente: cuando el usuario elige un candidato, se le pasa a
+`spotdl download` la URL de `music.youtube.com` tal cual, y spotdl internamente
+resuelve esa canción contra el catálogo de Spotify para etiquetarla (eso pasa
+en la descarga, que ya tarda un rato igual, no bloqueando esta lista).
 
 Protocolo (por línea, JSON):
   in:  {"id": "...", "query": "...", "limit": 8}
@@ -19,37 +18,35 @@ Protocolo (por línea, JSON):
 import json
 import sys
 
-from spotdl.utils.spotify import SpotifyClient
-
-CLIENT_ID = "5f573c9620494bae87890c0f08a60293"
-CLIENT_SECRET = "212476d9b0f3472eaa762d90b19b0ba8"
+from ytmusicapi import YTMusic
 
 
-def search(client, query: str, limit: int):
-    raw = client.search(query)
-    items = (raw or {}).get("tracks", {}).get("items", [])[:limit]
+def search(client: YTMusic, query: str, limit: int):
+    items = client.search(query, filter="songs")[:limit]
 
     candidates = []
     for it in items:
-        images = it.get("album", {}).get("images", [])
-        cover = images[-1]["url"] if images else None  # la más chica alcanza para una miniatura
+        video_id = it.get("videoId")
+        if not video_id:
+            continue
+        thumbs = it.get("thumbnails") or []
+        cover = thumbs[-1]["url"] if thumbs else None  # la más grande que haya (suelen ser chicas, ~120px)
         candidates.append(
             {
-                "id": it["id"],
-                "title": it["name"],
-                "artists": ", ".join(a["name"] for a in it.get("artists", [])),
-                "album": it.get("album", {}).get("name", ""),
-                "durationMs": it.get("duration_ms", 0),
+                "id": video_id,
+                "title": it.get("title", ""),
+                "artists": ", ".join(a["name"] for a in it.get("artists", []) if a.get("name")),
+                "album": (it.get("album") or {}).get("name", ""),
+                "durationMs": int(it.get("duration_seconds", 0) or 0) * 1000,
                 "cover": cover,
-                "url": f"https://open.spotify.com/track/{it['id']}",
+                "url": f"https://music.youtube.com/watch?v={video_id}",
             }
         )
     return candidates
 
 
 def main() -> None:
-    SpotifyClient.init(client_id=CLIENT_ID, client_secret=CLIENT_SECRET, no_cache=True)
-    client = SpotifyClient()
+    client = YTMusic()
     print(json.dumps({"ready": True}), flush=True)
 
     for line in sys.stdin:

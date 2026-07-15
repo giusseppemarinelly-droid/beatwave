@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { api } from '../lib/api'
-import { requestDownload, searchCandidates, waitForJob, type SpotifyCandidate } from '../lib/spotdl'
+import { requestDownload, searchCandidates, waitForJob, type TrackCandidate } from '../lib/spotdl'
 import { fmtTime } from '../lib/format'
 import { IconDownload, IconNote } from './icons'
 
 type State =
   | { phase: 'idle' }
   | { phase: 'searching' }
-  | { phase: 'picking'; candidates: SpotifyCandidate[] }
+  | { phase: 'picking'; candidates: TrackCandidate[] }
   | { phase: 'working'; label: string }
   | { phase: 'done'; title: string }
   | { phase: 'error'; message: string }
@@ -21,7 +21,7 @@ export function DownloadCard({ query, onDownloaded }: { query: string; onDownloa
     try {
       const candidates = await searchCandidates(query)
       if (candidates.length === 0) {
-        setState({ phase: 'error', message: 'No se encontró nada en Spotify para esa búsqueda' })
+        setState({ phase: 'error', message: 'No se encontró nada para esa búsqueda' })
         return
       }
       setState({ phase: 'picking', candidates })
@@ -30,7 +30,7 @@ export function DownloadCard({ query, onDownloaded }: { query: string; onDownloa
     }
   }
 
-  async function pick(candidate: SpotifyCandidate) {
+  async function pick(candidate: TrackCandidate) {
     setState({ phase: 'working', label: 'Descargando…' })
     try {
       const { id } = await requestDownload(candidate.url)
@@ -89,7 +89,7 @@ export function DownloadCard({ query, onDownloaded }: { query: string; onDownloa
           : state.phase === 'working'
             ? state.label
             : state.phase === 'searching'
-              ? 'Buscando en Spotify… puede tardar unos segundos.'
+              ? 'Buscando…'
               : '¿No está en tu biblioteca? Buscala en internet y descargala con spotdl.'}
       </p>
       <button className="btn-primary download-card-btn" onClick={() => void search()} disabled={working}>

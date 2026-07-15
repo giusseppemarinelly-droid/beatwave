@@ -16,13 +16,16 @@ const MUSIC_DIR = process.env.MUSIC_DIR ?? '/mnt/c/Users/gmarinelly/documents/mu
 const PORT = Number(process.env.SPOTDL_SERVER_PORT ?? 4600)
 const JOB_TIMEOUT_MS = 3 * 60 * 1000 // spotdl puede tardar; 3 min es margen de sobra para una canción
 const JOB_TTL_MS = 30 * 60 * 1000 // cuánto conservamos jobs terminados en memoria
-// El login anónimo de Spotify que usa spotdl (spotapi) tarda ~10-15s por
-// búsqueda incluso con el worker caliente — no es arranque de proceso, es la
-// negociación de token en cada llamada. Dejamos margen generoso.
-const SEARCH_TIMEOUT_MS = 30 * 1000
+// La búsqueda es vía YouTube Music (ytmusicapi), normalmente <2s. Se probó
+// primero la búsqueda "gratis" de Spotify (spotapi) pero tardaba ~10-15s por
+// consulta (login anónimo en cada llamada) y la API oficial de Spotify quedó
+// descartada porque ahora exige cuenta Premium. La calidad de las etiquetas
+// finales no se resiente: al descargar, spotdl igual resuelve la canción
+// contra el catálogo de Spotify para el ID3 (ver spotdl_search.py).
+const SEARCH_TIMEOUT_MS = 15 * 1000
 
-// spotdl está instalado con pipx en su propio venv; usamos ese mismo Python
-// para reutilizar sus credenciales públicas de Spotify (ver spotdl_search.py).
+// spotdl (y ytmusicapi, su dependencia) están instalados con pipx en su
+// propio venv; reusamos ese mismo Python en vez de instalar nada aparte.
 const SEARCH_PYTHON = process.env.SPOTDL_PYTHON ?? '/home/gmarinelly/.local/share/pipx/venvs/spotdl/bin/python'
 const SEARCH_SCRIPT = path.join(__dirname, 'spotdl_search.py')
 
