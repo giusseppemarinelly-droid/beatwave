@@ -105,6 +105,12 @@ export function Library() {
       // Reconstruye la membresía actual solo para descargas antiguas que no
       // guardaron source. Las nuevas siguen agrupándose sin red.
       if (playlistBySong === null) {
+        try {
+          const cached = localStorage.getItem('beatwave-playlist-download-map')
+          if (cached) setPlaylistBySong(new Map<string, PlaylistRef[]>(JSON.parse(cached)))
+        } catch {
+          /* caché local dañada: se reconstruye si hay conexión */
+        }
         void api
           .getPlaylists()
           .then((pls) => Promise.allSettled(pls.map((p) => api.getPlaylist(p.id))))
@@ -120,6 +126,11 @@ export function Library() {
               }
             }
             setPlaylistBySong(map)
+            try {
+              localStorage.setItem('beatwave-playlist-download-map', JSON.stringify([...map.entries()]))
+            } catch {
+              /* el almacenamiento local puede estar lleno o bloqueado */
+            }
           })
           .catch(() => {
             /* sin conexión: se deja para más adelante */
