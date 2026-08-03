@@ -155,7 +155,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const audio = audioRef.current
       const song = lastSongRef.current
       if (!audio || !song) return
-      const stuck = !audio.paused && audio.currentTime < 0.1
+      // Antes exigía `!audio.paused`, pensado solo para "está sonando pero no
+      // avanza" (buffering trabado). Pero si audio.play() directamente
+      // rechaza la promesa (p. ej. el play() quedó fuera de la ventana de
+      // gesto de iOS porque hubo que esperar una lectura async a IndexedDB),
+      // el audio queda en pausa para siempre y con `!audio.paused` este
+      // rescate nunca se disparaba — la canción se quedaba clavada en 0:00
+      // sin reintentar. Ahora también cubre ese caso.
+      const stuck = audio.currentTime < 0.1
       if (!stuck || rescueRef.current.tries >= 2) return
       rescueRef.current.tries += 1
       diag.rescues += 1
@@ -241,6 +248,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         diag.source = 'copia local (en memoria)'
         audio.src = local
         play(audio)
+        scheduleRescue()
       } else {
         // No está en memoria: preguntarle a IndexedDB DE VERDAD antes de
         // decidir. Antes esto solo miraba `isDownloaded()` (un Set en memoria
@@ -261,6 +269,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               audio.src = api.streamUrl(song.id)
             }
             play(audio)
+            scheduleRescue()
           })
           .catch((e: Error) => {
             diag.error = `IndexedDB: ${e?.name ?? e}`
@@ -268,10 +277,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
               diag.source = 'streaming (servidor, tras error de IndexedDB)'
               audio.src = api.streamUrl(song.id)
               play(audio)
+              scheduleRescue()
             }
           })
       }
-      scheduleRescue()
     },
     [clearRescue, scheduleRescue],
   )
@@ -373,8 +382,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const audio = audioRef.current
     if (!audio || !current) return
     if (audio.paused) void audio.play()
-    else audio.pause()
-  }, [current])
+    else {
+      audio.pause()
+      // Pausa a propósito del usuario: que el rescate no la reinterprete
+      // como "se quedó trabada" y fuerce el play() de vuelta.
+      clearRescue()
+    }
+  }, [current, clearRescue])
 
   const seek = useCallback((seconds: number) => {
     const audio = audioRef.current

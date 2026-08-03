@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../lib/api'
 import { fmtSize, listDownloads, type DownloadEntry } from '../lib/downloads'
@@ -9,7 +9,7 @@ import { AlbumCard } from '../components/AlbumCard'
 import { Artwork } from '../components/Artwork'
 import { Sheet } from '../components/Sheet'
 import { TrackRow } from '../components/TrackRow'
-import { IconHeart, IconMoreVert, IconNote, IconPlay, IconPlus, IconTrash } from '../components/icons'
+import { IconHeart, IconMoreVert, IconNote, IconPlay, IconPlus, IconSearch, IconTrash } from '../components/icons'
 
 type Tab = 'playlists' | 'artistas' | 'albumes' | 'favoritos' | 'descargas'
 
@@ -34,12 +34,9 @@ interface DownloadGroup {
 }
 
 /**
- * Agrupa las descargas por su playlist de origen. Prioriza el origen
- * guardado al descargar; si no hay (descargas de antes de ese cambio), busca
- * en qué playlist está la canción AHORA (`playlistBySong`, armado con datos
- * del servidor). Solo si tampoco aparece en ninguna playlist cae en
- * "Otras descargas". `downloads` ya viene ordenado por fecha desc, así que el
- * grupo con la descarga más reciente queda arriba.
+ * Agrupa las descargas por su playlist de origen. `source` es la fuente de
+ * verdad para poder reconstruir los grupos sin red; el mapa remoto solo
+ * completa descargas antiguas que no guardaron ese dato.
  */
 function groupDownloads(
   downloads: DownloadEntry[],
@@ -47,14 +44,15 @@ function groupDownloads(
 ): DownloadGroup[] {
   const groups = new Map<string, DownloadGroup>()
   for (const d of downloads) {
-    // La membresía ACTUAL (con id, para poder navegar) manda sobre el origen
-    // guardado al descargar; si la canción ya no está en esa playlist, cae al
-    // nombre guardado (sin id, no se puede "entrar" a verla).
     const ref = playlistBySong?.get(d.song.id)
-    const name = ref?.name ?? d.source ?? 'Otras descargas'
+    const name = d.source ?? ref?.name ?? 'Otras descargas'
+    // Solo enlazamos a la playlist si coincide con el origen guardado. Si la
+    // canción fue descargada desde otra pantalla, no debemos mezclarla en la
+    // playlist actual solo porque hoy también pertenece a ella.
+    const playlistId = ref && (!d.source || d.source === ref.name) ? ref.id : null
     const existing = groups.get(name)
     if (existing) existing.items.push(d)
-    else groups.set(name, { name, playlistId: ref?.id ?? null, items: [d] })
+    else groups.set(name, { name, playlistId, items: [d] })
   }
   return [...groups.values()]
 }
@@ -67,10 +65,28 @@ export function Library() {
   const [starred, setStarred] = useState<Song[] | null>(null)
   const [downloads, setDownloads] = useState<DownloadEntry[] | null>(null)
   const [playlistBySong, setPlaylistBySong] = useState<Map<string, PlaylistRef> | null>(null)
+  const [dlQuery, setDlQuery] = useState('')
   const [menuFor, setMenuFor] = useState<Playlist | null>(null)
   const { playQueue } = usePlayer()
   const { remove } = useDownloads()
   const navigate = useNavigate()
+
+  const filteredDownloadGroups = useMemo(() => {
+    if (!downloads) return []
+    const query = dlQuery.trim().toLocaleLowerCase()
+    return groupDownloads(downloads, playlistBySong)
+      .map((group) => ({
+        ...group,
+        items: query
+          ? group.items.filter(
+              (d) =>
+                d.song.title.toLocaleLowerCase().includes(query) ||
+                d.song.artist.toLocaleLowerCase().includes(query),
+            )
+          : group.items,
+      }))
+      .filter((group) => group.items.length > 0)
+  }, [downloads, playlistBySong, dlQuery])
 
   // Carga perezosa por pestaña (cachea en estado).
   useEffect(() => {
@@ -81,10 +97,8 @@ export function Library() {
     if (tab === 'favoritos' && starred === null) void api.getStarredSongs().then(setStarred)
     if (tab === 'descargas') {
       void listDownloads().then(setDownloads)
-      // Reconstruye a qué playlist pertenece cada canción AHORA, para agrupar
-      // también las descargas viejas que no guardaron su origen. Requiere
-      // conexión; si falla (sin internet), esas descargas quedan en "Otras
-      // descargas" — el resto de la pestaña sigue funcionando offline.
+      // Reconstruye la membresía actual solo para descargas antiguas que no
+      // guardaron source. Las nuevas siguen agrupándose sin red.
       if (playlistBySong === null) {
         void api
           .getPlaylists()
@@ -252,29 +266,41 @@ export function Library() {
           <p className="empty-note">Descarga álbumes o canciones y podrás escucharlas aquí sin internet.</p>
         ) : (
           <>
+            <div className="search-field" style={{ marginTop: 18 }}>
+              <IconSearch size={20} />
+              <input
+                placeholder="Buscar en tus descargas"
+                value={dlQuery}
+                onChange={(e) => setDlQuery(e.target.value)}
+                autoCapitalize="none"
+                autoCorrect="off"
+                aria-label="Buscar en tus descargas"
+              />
+            </div>
             <p className="dl-summary">
               {downloads.length} {downloads.length === 1 ? 'canción' : 'canciones'} ·{' '}
               {fmtSize(downloads.reduce((acc, d) => acc + d.size, 0))} en tu dispositivo
             </p>
-            <div className="glass-list">
-              {groupDownloads(downloads, playlistBySong).map((group) =>
-                group.playlistId ? (
-                  <button
-                    key={group.name}
-                    className="glass-row"
-                    onClick={() => navigate(`/playlist/${group.playlistId}?offline=1`)}
-                  >
-                    <span className="art-fallback"><IconNote size={20} /></span>
-                    <span className="info">
-                      <span className="name">{group.name}</span>
-                      <span className="sub">
-                        {group.items.length} {group.items.length === 1 ? 'descargada' : 'descargadas'}
-                      </span>
-                    </span>
-                  </button>
-                ) : (
-                  <div key={group.name} className="track-list" style={{ padding: '8px 0' }}>
-                    <h4 className="eyebrow">{group.name}</h4>
+            {filteredDownloadGroups.length === 0 ? (
+              <p className="empty-note">No hay descargas que coincidan con “{dlQuery}”.</p>
+            ) : (
+              <div className="glass-list">
+                {filteredDownloadGroups.map((group) => (
+                  <section key={group.name} className="track-list" style={{ padding: '8px 0' }}>
+                    {group.playlistId ? (
+                      <button
+                        className="glass-row"
+                        onClick={() => navigate(`/playlist/${group.playlistId}?offline=1`)}
+                      >
+                        <span className="art-fallback"><IconNote size={20} /></span>
+                        <span className="info">
+                          <span className="name">{group.name}</span>
+                          <span className="sub">Playlist · {group.items.length} descargadas</span>
+                        </span>
+                      </button>
+                    ) : (
+                      <h4 className="eyebrow">{group.name}</h4>
+                    )}
                     {group.items.map((d) => (
                       <div key={d.song.id} style={{ display: 'flex', alignItems: 'center' }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
@@ -298,10 +324,10 @@ export function Library() {
                         </button>
                       </div>
                     ))}
-                  </div>
-                ),
-              )}
-            </div>
+                  </section>
+                ))}
+              </div>
+            )}
           </>
         ))}
 

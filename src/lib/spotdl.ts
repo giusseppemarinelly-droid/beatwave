@@ -27,12 +27,18 @@ export async function searchCandidates(query: string): Promise<TrackCandidate[]>
   return res.json() as Promise<TrackCandidate[]>
 }
 
-/** Pide al backend que baje `query` (texto libre o URL de Spotify/YouTube Music) a la carpeta de música. */
-export async function requestDownload(query: string): Promise<{ id: string }> {
+/** Pide al backend que baje un candidato elegido a la carpeta de música. */
+export async function requestDownload(candidate: TrackCandidate): Promise<{ id: string }> {
   const res = await fetch('/api/download', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({
+      url: candidate.url,
+      title: candidate.title,
+      artists: candidate.artists,
+      album: candidate.album,
+      cover: candidate.cover,
+    }),
   })
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null

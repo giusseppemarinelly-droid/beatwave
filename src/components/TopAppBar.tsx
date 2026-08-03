@@ -7,7 +7,7 @@ import { Sheet } from './Sheet'
 import { IconLogout, IconPerson, IconSearch, IconSettings } from './icons'
 
 // Sello de versión visible (útil para confirmar que el PWA cargó lo último).
-const BUILD = 'Aria · 13 jul 2026 · offline-fix'
+const BUILD = 'Aria · 31 jul 2026 · rescue-race-fix'
 
 /** Barra superior fija estilo "Aria": avatar + marca + acciones. */
 export function TopAppBar({ showSearch = false }: { showSearch?: boolean }) {

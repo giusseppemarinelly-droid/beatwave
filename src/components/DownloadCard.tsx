@@ -33,7 +33,7 @@ export function DownloadCard({ query, onDownloaded }: { query: string; onDownloa
   async function pick(candidate: TrackCandidate) {
     setState({ phase: 'working', label: 'Descargando…' })
     try {
-      const { id } = await requestDownload(candidate.url)
+      const { id } = await requestDownload(candidate)
       const job = await waitForJob(id)
       if (job.status === 'error') {
         setState({ phase: 'error', message: job.message })
