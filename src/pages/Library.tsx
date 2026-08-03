@@ -40,18 +40,27 @@ interface DownloadGroup {
  */
 function groupDownloads(
   downloads: DownloadEntry[],
-  playlistBySong: Map<string, PlaylistRef> | null,
+  playlistBySong: Map<string, PlaylistRef[]> | null,
 ): DownloadGroup[] {
   const groups = new Map<string, DownloadGroup>()
   for (const d of downloads) {
-    const ref = playlistBySong?.get(d.song.id)
-    const name = d.source ?? ref?.name ?? 'Otras descargas'
+    const source = d.source?.trim()
+    const refs = playlistBySong?.get(d.song.id) ?? []
+    const ref = refs.find((candidate) => candidate.name === source) ?? refs[0]
+    // El reproductor usa estas etiquetas cuando no se está reproduciendo una
+    // playlist. No deben crear un grupo separado si la canción sí pertenece a
+    // una playlist conocida.
+    const genericSource = !source || source === 'Tu biblioteca' || source === 'Otras descargas'
+    const name = genericSource ? ref?.name ?? 'Otras descargas' : source
     // Solo enlazamos a la playlist si coincide con el origen guardado. Si la
     // canción fue descargada desde otra pantalla, no debemos mezclarla en la
     // playlist actual solo porque hoy también pertenece a ella.
-    const playlistId = ref && (!d.source || d.source === ref.name) ? ref.id : null
+    const playlistId = ref && (genericSource || source === ref.name) ? ref.id : null
     const existing = groups.get(name)
-    if (existing) existing.items.push(d)
+    if (existing) {
+      existing.items.push(d)
+      if (!existing.playlistId && playlistId) existing.playlistId = playlistId
+    }
     else groups.set(name, { name, playlistId, items: [d] })
   }
   return [...groups.values()]
@@ -64,7 +73,7 @@ export function Library() {
   const [albums, setAlbums] = useState<Album[] | null>(null)
   const [starred, setStarred] = useState<Song[] | null>(null)
   const [downloads, setDownloads] = useState<DownloadEntry[] | null>(null)
-  const [playlistBySong, setPlaylistBySong] = useState<Map<string, PlaylistRef> | null>(null)
+  const [playlistBySong, setPlaylistBySong] = useState<Map<string, PlaylistRef[]> | null>(null)
   const [dlQuery, setDlQuery] = useState('')
   const [menuFor, setMenuFor] = useState<Playlist | null>(null)
   const { playQueue } = usePlayer()
@@ -104,10 +113,12 @@ export function Library() {
           .getPlaylists()
           .then((pls) => Promise.all(pls.map((p) => api.getPlaylist(p.id))))
           .then((full) => {
-            const map = new Map<string, PlaylistRef>()
+            const map = new Map<string, PlaylistRef[]>()
             for (const pl of full) {
               for (const song of pl.entry ?? []) {
-                if (!map.has(song.id)) map.set(song.id, { id: pl.id, name: pl.name })
+                const refs = map.get(song.id) ?? []
+                refs.push({ id: pl.id, name: pl.name })
+                map.set(song.id, refs)
               }
             }
             setPlaylistBySong(map)

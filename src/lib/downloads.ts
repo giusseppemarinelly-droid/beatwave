@@ -147,7 +147,8 @@ export async function saveSong(song: Song, source?: string): Promise<void> {
   const blob = asAudioBlob(await res.blob())
   const db = await openDb()
   const tx = db.transaction([META, BLOBS], 'readwrite')
-  const entry: DownloadEntry = { song, savedAt: Date.now(), size: blob.size, source }
+  const cleanSource = source?.trim() || undefined
+  const entry: DownloadEntry = { song, savedAt: Date.now(), size: blob.size, source: cleanSource }
   tx.objectStore(META).put(entry, song.id)
   tx.objectStore(BLOBS).put(blob, song.id)
   await txDone(tx)
