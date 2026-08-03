@@ -47,15 +47,11 @@ function groupDownloads(
     const source = d.source?.trim()
     const refs = playlistBySong?.get(d.song.id) ?? []
     const ref = refs.find((candidate) => candidate.name === source) ?? refs[0]
-    // El reproductor usa estas etiquetas cuando no se está reproduciendo una
-    // playlist. No deben crear un grupo separado si la canción sí pertenece a
-    // una playlist conocida.
-    const genericSource = !source || source === 'Tu biblioteca' || source === 'Otras descargas'
-    const name = genericSource ? ref?.name ?? 'Otras descargas' : source
-    // Solo enlazamos a la playlist si coincide con el origen guardado. Si la
-    // canción fue descargada desde otra pantalla, no debemos mezclarla en la
-    // playlist actual solo porque hoy también pertenece a ella.
-    const playlistId = ref && (genericSource || source === ref.name) ? ref.id : null
+    // Si la canción pertenece a una playlist conocida, esa membresía manda
+    // sobre una fuente genérica o sobre el álbum desde donde se descargó.
+    // Cuando pertenece a varias, el source guardado permite escoger la suya.
+    const name = ref?.name ?? source ?? 'Otras descargas'
+    const playlistId = ref?.id ?? null
     const existing = groups.get(name)
     if (existing) {
       existing.items.push(d)
@@ -111,10 +107,12 @@ export function Library() {
       if (playlistBySong === null) {
         void api
           .getPlaylists()
-          .then((pls) => Promise.all(pls.map((p) => api.getPlaylist(p.id))))
-          .then((full) => {
+          .then((pls) => Promise.allSettled(pls.map((p) => api.getPlaylist(p.id))))
+          .then((results) => {
             const map = new Map<string, PlaylistRef[]>()
-            for (const pl of full) {
+            for (const result of results) {
+              if (result.status !== 'fulfilled') continue
+              const pl = result.value
               for (const song of pl.entry ?? []) {
                 const refs = map.get(song.id) ?? []
                 refs.push({ id: pl.id, name: pl.name })
